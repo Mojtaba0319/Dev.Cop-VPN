@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Background circle (navy) - full canvas for reference, will be transparent in final -->
+  <circle cx="512" cy="512" r="512" fill="#0F172A"/>
+  
+  <!-- Safe zone boundary (66% = 675px diameter, centered) - for reference only -->
+  <!-- <circle cx="512" cy="512" r="337.5" fill="none" stroke="#22D3EE" stroke-width="2" stroke-dasharray="10,5"/> -->
+  
+  <!-- Shield shape - centered in safe zone -->
+  <!-- Shield path: top center (512, 200), top-right curve, right side, bottom point (512, 800), left side, top-left curve -->
+  <path d="M512 200 
+           C650 200 750 300 750 420 
+           C750 580 620 700 512 800 
+           C404 700 274 580 274 420 
+           C274 300 374 200 512 200 Z" 
+        fill="#0F172A" 
+        stroke="#6366F1" 
+        stroke-width="8"/>
+  
+  <!-- Inner shield highlight (indigo gradient suggestion) -->
+  <path d="M512 240 
+           C610 240 685 315 685 400 
+           C685 520 580 615 512 690 
+           C444 615 339 520 339 400 
+           C339 315 414 240 512 240 Z" 
+        fill="none" 
+        stroke="#6366F1" 
+        stroke-width="3" 
+        opacity="0.6"/>
+  
+  <!-- Keyhole / Lock motif - centered in shield -->
+  <!-- Keyhole: circle top + rectangle bottom forming keyhole shape -->
+  <!-- Circle part of keyhole -->
+  <circle cx="512" cy="440" r="60" fill="#6366F1"/>
+  <!-- Rectangle part of keyhole (the keyhole shaft) -->
+  <rect x="487" y="440" width="50" height="120" rx="5" fill="#6366F1"/>
+  <!-- Keyhole cutout (white/cyan) - the "hole" part -->
+  <circle cx="512" cy="440" r="28" fill="#22D3EE"/>
+  <rect x="497" y="440" width="30" height="100" rx="3" fill="#22D3EE"/>
+  
+  <!-- Subtle Z hint - diagonal slash through the keyhole circle (very subtle) -->
+  <path d="M472 400 L552 480" stroke="#22D3EE" stroke-width="4" stroke-linecap="round" opacity="0.5"/>
+  <path d="M472 480 L552 400" stroke="#22D3EE" stroke-width="4" stroke-linecap="round" opacity="0.5"/>
+  
+  <!-- Tunnel/connection arcs - suggesting secure tunnel -->
+  <!-- Outer arc -->
+  <path d="M340 560 Q512 480 684 560" fill="none" stroke="#6366F1" stroke-width="6" opacity="0.4" stroke-linecap="round"/>
+  <!-- Middle arc -->
+  <path d="M380 590 Q512 530 644 590" fill="none" stroke="#22D3EE" stroke-width="4" opacity="0.3" stroke-linecap="round"/>
+  <!-- Inner arc -->
+  <path d="M420 615 Q512 570 604 615" fill="none" stroke="#6366F1" stroke-width="3" opacity="0.2" stroke-linecap="round"/>
+</svg>
