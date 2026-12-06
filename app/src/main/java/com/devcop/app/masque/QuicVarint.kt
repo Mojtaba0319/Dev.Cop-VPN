@@ -103,41 +103,44 @@ object IpPacketValidator {
      * Validates an outgoing IP packet read from the Android TUN device and decrements TTL/HopLimit
      * per RFC 9484 CONNECT-IP forwarding rules. Returns false if packet should be dropped.
      */
-    fun prepareOutgoingPacket(packet: ByteArray, length: Int): Boolean {
-        if (length <= 0 || length > packet.size) return false
-        val version = (packet[0].toInt() ushr 4) and 0x0F
+    fun prepareOutgoingPacket(packet: ByteArray, length: Int): Boolean =
+        prepareOutgoingPacket(packet, 0, length)
+
+    fun prepareOutgoingPacket(packet: ByteArray, offset: Int, length: Int): Boolean {
+        if (offset < 0 || length <= 0 || offset + length > packet.size) return false
+        val version = (packet[offset].toInt() ushr 4) and 0x0F
         return when (version) {
             4 -> {
                 if (length < 20) return false
-                val ihlBytes = (packet[0].toInt() and 0x0F) * 4
+                val ihlBytes = (packet[offset].toInt() and 0x0F) * 4
                 if (ihlBytes < 20 || ihlBytes > length) return false
-                val ttl = packet[8].toInt() and 0xFF
+                val ttl = packet[offset + 8].toInt() and 0xFF
                 if (ttl <= 1) return false
-                packet[8] = (ttl - 1).toByte()
+                packet[offset + 8] = (ttl - 1).toByte()
                 // Clear and recompute IPv4 header checksum
-                packet[10] = 0
-                packet[11] = 0
-                val checksum = computeIpv4Checksum(packet, ihlBytes)
-                packet[10] = (checksum ushr 8).toByte()
-                packet[11] = (checksum and 0xFF).toByte()
+                packet[offset + 10] = 0
+                packet[offset + 11] = 0
+                val checksum = computeIpv4Checksum(packet, ihlBytes, offset)
+                packet[offset + 10] = (checksum ushr 8).toByte()
+                packet[offset + 11] = (checksum and 0xFF).toByte()
                 true
             }
             6 -> {
                 if (length < 40) return false
-                val hopLimit = packet[7].toInt() and 0xFF
+                val hopLimit = packet[offset + 7].toInt() and 0xFF
                 if (hopLimit <= 1) return false
-                packet[7] = (hopLimit - 1).toByte()
+                packet[offset + 7] = (hopLimit - 1).toByte()
                 true
             }
             else -> false
         }
     }
 
-    fun computeIpv4Checksum(header: ByteArray, headerLenBytes: Int): Int {
+    fun computeIpv4Checksum(header: ByteArray, headerLenBytes: Int, offset: Int = 0): Int {
         var sum = 0L
         var i = 0
         while (i + 1 < headerLenBytes) {
-            val word = ((header[i].toInt() and 0xFF) shl 8) or (header[i + 1].toInt() and 0xFF)
+            val word = ((header[offset + i].toInt() and 0xFF) shl 8) or (header[offset + i + 1].toInt() and 0xFF)
             sum += word
             i += 2
         }

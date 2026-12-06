@@ -68,6 +68,13 @@ class ProtocolConflictResolverTest {
         assertEquals(400L, VpnStateHolder.runtime.value.rxBytes)
         assertEquals(100L, VpnStateHolder.runtime.value.txBytes)
 
+        VpnStateHolder.addRxBytes(100L)
+        VpnStateHolder.setUiVisible(false)
+        assertEquals(400L, VpnStateHolder.runtime.value.rxBytes)
+        VpnStateHolder.setUiVisible(true)
+        assertEquals(500L, VpnStateHolder.runtime.value.rxBytes)
+
+        VpnStateHolder.setUiVisible(false)
         VpnStateHolder.setDisconnected()
     }
 }

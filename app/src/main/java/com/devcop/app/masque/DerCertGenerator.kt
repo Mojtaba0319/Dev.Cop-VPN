@@ -162,18 +162,22 @@ object DerCertGenerator {
     fun sha256Spki(certificate: X509Certificate): ByteArray =
         java.security.MessageDigest.getInstance("SHA-256").digest(certificate.publicKey.encoded)
 
-    @SuppressLint("CustomX509TrustManager")
-    fun createPinningTrustManager(
-        expectedPeerPublicKey: PublicKey?,
-        expectedSni: String = MasqueTlsConfig.DEFAULT_MASQUE_SNI
-    ): X509TrustManager {
-        val systemTrustManager = runCatching {
+    private val cachedSystemTrustManager: X509TrustManager? by lazy {
+        runCatching {
             val tmf = javax.net.ssl.TrustManagerFactory.getInstance(
                 javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm()
             )
             tmf.init(null as java.security.KeyStore?)
             tmf.trustManagers.filterIsInstance<X509TrustManager>().firstOrNull()
         }.getOrNull()
+    }
+
+    @SuppressLint("CustomX509TrustManager")
+    fun createPinningTrustManager(
+        expectedPeerPublicKey: PublicKey?,
+        expectedSni: String = MasqueTlsConfig.DEFAULT_MASQUE_SNI
+    ): X509TrustManager {
+        val systemTrustManager = cachedSystemTrustManager
 
         val resolvedSni = MasqueTlsConfig.masqueSniOrDefault(expectedSni)
 

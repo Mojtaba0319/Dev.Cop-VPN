@@ -4,6 +4,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.EOFException
@@ -43,6 +45,8 @@ class MasqueHttp2Tunnel(
     private var output: OutputStream? = null
     private val writeLock = Any()
     private val closed = AtomicBoolean(false)
+    private var txPacketScratch = ByteArray(2048)
+    private val txHeaderScratch = ByteArray(20)
 
     @Volatile
     private var pendingPingSentNanos: Long = 0L
@@ -90,9 +94,9 @@ class MasqueHttp2Tunnel(
             }
 
             sslSocket = tls
-            val out = tls.outputStream
+            val out = BufferedOutputStream(tls.outputStream, IO_BUFFER_SIZE)
             output = out
-            val input = DataInputStream(tls.inputStream)
+            val input = DataInputStream(BufferedInputStream(tls.inputStream, IO_BUFFER_SIZE))
 
             // Send HTTP/2 client connection preface + Aether flow control settings
             synchronized(writeLock) {
@@ -131,6 +135,7 @@ class MasqueHttp2Tunnel(
         onDisconnected: (Throwable?) -> Unit
     ) {
         val headerBuf = ByteArray(9)
+        var framePayloadScratch = ByteArray(65536)
         var capsuleBuf = ByteArray(65536)
         var capsuleLen = 0
         var unackedConnBytes = 0
@@ -149,6 +154,68 @@ class MasqueHttp2Tunnel(
                     ((headerBuf[6].toInt() and 0xFF) shl 16) or
                     ((headerBuf[7].toInt() and 0xFF) shl 8) or
                     (headerBuf[8].toInt() and 0xFF)
+
+                if (frameType == FRAME_DATA && streamId == 1) {
+                    if (payloadLen > 0) {
+                        val targetBuf = if (payloadLen <= framePayloadScratch.size) {
+                            framePayloadScratch
+                        } else {
+                            ByteArray(payloadLen).also { framePayloadScratch = it }
+                        }
+                        input.readFully(targetBuf, 0, payloadLen)
+
+                        if (capsuleLen + payloadLen > capsuleBuf.size) {
+                            val newCap = maxOf(capsuleBuf.size * 2, capsuleLen + payloadLen)
+                            capsuleBuf = capsuleBuf.copyOf(newCap)
+                        }
+                        System.arraycopy(targetBuf, 0, capsuleBuf, capsuleLen, payloadLen)
+                        capsuleLen += payloadLen
+
+                        var offset = 0
+                        while (offset < capsuleLen) {
+                            val cType = QuicVarint.parse(capsuleBuf, offset, capsuleLen) ?: break
+                            val cLen = QuicVarint.parse(capsuleBuf, offset + cType.bytesRead, capsuleLen) ?: break
+                            val hdrSize = cType.bytesRead + cLen.bytesRead
+                            val totalCapsuleSize = hdrSize + cLen.value.toInt()
+                            if (offset + totalCapsuleSize > capsuleLen) break
+
+                            if (cType.value == 0L && cLen.value > 0L) {
+                                val pktLen = cLen.value.toInt()
+                                HpackSupport.stripDatagramContextSlice(capsuleBuf, offset + hdrSize, pktLen)
+                                    ?.let(onPacketReceived)
+                            }
+                            offset += totalCapsuleSize
+                        }
+
+                        if (offset > 0) {
+                            val remaining = capsuleLen - offset
+                            if (remaining > 0) {
+                                System.arraycopy(capsuleBuf, offset, capsuleBuf, 0, remaining)
+                            }
+                            capsuleLen = remaining
+                        }
+
+                        unackedConnBytes += payloadLen
+                        unackedStreamBytes += payloadLen
+                        if (unackedConnBytes >= 512 * 1024 || unackedStreamBytes >= 512 * 1024) {
+                            synchronized(writeLock) {
+                                if (unackedConnBytes >= 512 * 1024) {
+                                    writeWindowUpdateLocked(out, 0, unackedConnBytes)
+                                    unackedConnBytes = 0
+                                }
+                                if (unackedStreamBytes >= 512 * 1024) {
+                                    writeWindowUpdateLocked(out, 1, unackedStreamBytes)
+                                    unackedStreamBytes = 0
+                                }
+                                out.flush()
+                            }
+                        }
+                    }
+                    if ((flags and FLAG_END_STREAM) != 0) {
+                        throw EOFException("Server closed MASQUE HTTP/2 stream")
+                    }
+                    continue
+                }
 
                 val payload = if (payloadLen > 0) {
                     ByteArray(payloadLen).also { input.readFully(it) }
@@ -195,61 +262,10 @@ class MasqueHttp2Tunnel(
                     }
 
                     FRAME_DATA -> {
-                        if (streamId == 1 && payload.isNotEmpty()) {
-                            if (capsuleLen + payload.size > capsuleBuf.size) {
-                                val newCap = maxOf(capsuleBuf.size * 2, capsuleLen + payload.size)
-                                capsuleBuf = capsuleBuf.copyOf(newCap)
-                            }
-                            System.arraycopy(payload, 0, capsuleBuf, capsuleLen, payload.size)
-                            capsuleLen += payload.size
-
-                            var offset = 0
-                            while (offset < capsuleLen) {
-                                val cType = QuicVarint.parse(capsuleBuf, offset, capsuleLen) ?: break
-                                val cLen = QuicVarint.parse(capsuleBuf, offset + cType.bytesRead, capsuleLen) ?: break
-                                val hdrSize = cType.bytesRead + cLen.bytesRead
-                                val totalCapsuleSize = hdrSize + cLen.value.toInt()
-                                if (offset + totalCapsuleSize > capsuleLen) break
-
-                                if (cType.value == 0L && cLen.value > 0L) {
-                                    val pktLen = cLen.value.toInt()
-                                    val rawPayload = ByteArray(pktLen)
-                                    System.arraycopy(capsuleBuf, offset + hdrSize, rawPayload, 0, pktLen)
-                                    HpackSupport.stripDatagramContext(rawPayload)?.let { packet ->
-                                        onPacketReceived(packet)
-                                    }
-                                }
-                                offset += totalCapsuleSize
-                            }
-
-                            if (offset > 0) {
-                                val remaining = capsuleLen - offset
-                                if (remaining > 0) {
-                                    System.arraycopy(capsuleBuf, offset, capsuleBuf, 0, remaining)
-                                }
-                                capsuleLen = remaining
-                            }
-
-                            unackedConnBytes += payload.size
-                            unackedStreamBytes += payload.size
-                            if (unackedConnBytes >= 512 * 1024 || unackedStreamBytes >= 512 * 1024) {
-                                synchronized(writeLock) {
-                                    if (unackedConnBytes >= 512 * 1024) {
-                                        writeWindowUpdateLocked(out, 0, unackedConnBytes)
-                                        unackedConnBytes = 0
-                                    }
-                                    if (unackedStreamBytes >= 512 * 1024) {
-                                        writeWindowUpdateLocked(out, 1, unackedStreamBytes)
-                                        unackedStreamBytes = 0
-                                    }
-                                    out.flush()
-                                }
-                            }
-                        }
-                        if ((flags and FLAG_END_STREAM) != 0 && streamId == 1) {
-                            throw EOFException("Server closed MASQUE HTTP/2 stream")
-                        }
+                        // Non-stream-1 DATA frames are ignored
                     }
+
+                    // Non-stream-1 DATA handling completed above
 
                     FRAME_RST_STREAM -> {
                         if (streamId == 1) {
@@ -276,21 +292,34 @@ class MasqueHttp2Tunnel(
     }
 
     override fun sendPacket(packet: ByteArray, length: Int) {
-        if (closed.get()) return
+        if (closed.get() || length <= 0 || length > packet.size) return
         val out = output ?: return
-        val copy = packet.copyOf(length)
-        if (!IpPacketValidator.prepareOutgoingPacket(copy, length)) return
-
-        val typeVarint = QuicVarint.encode(0L)
-        val lenVarint = QuicVarint.encode(length.toLong())
-        val capsule = ByteArray(typeVarint.size + lenVarint.size + length)
-        System.arraycopy(typeVarint, 0, capsule, 0, typeVarint.size)
-        System.arraycopy(lenVarint, 0, capsule, typeVarint.size, lenVarint.size)
-        System.arraycopy(copy, 0, capsule, typeVarint.size + lenVarint.size, length)
 
         synchronized(writeLock) {
             if (closed.get()) return
-            writeFrameLocked(out, FRAME_DATA, 0, 1, capsule)
+            if (txPacketScratch.size < length) {
+                txPacketScratch = ByteArray(length)
+            }
+            System.arraycopy(packet, 0, txPacketScratch, 0, length)
+            if (!IpPacketValidator.prepareOutgoingPacket(txPacketScratch, 0, length)) return
+
+            val lenVarintSize = QuicVarint.bytesNeeded(length.toLong())
+            val framePayloadLen = 1 + lenVarintSize + length
+
+            txHeaderScratch[0] = ((framePayloadLen ushr 16) and 0xFF).toByte()
+            txHeaderScratch[1] = ((framePayloadLen ushr 8) and 0xFF).toByte()
+            txHeaderScratch[2] = (framePayloadLen and 0xFF).toByte()
+            txHeaderScratch[3] = FRAME_DATA.toByte()
+            txHeaderScratch[4] = 0
+            txHeaderScratch[5] = 0
+            txHeaderScratch[6] = 0
+            txHeaderScratch[7] = 0
+            txHeaderScratch[8] = 1
+            txHeaderScratch[9] = 0 // Capsule type 0x00 (DATAGRAM)
+            QuicVarint.encodeInto(length.toLong(), txHeaderScratch, 10)
+
+            out.write(txHeaderScratch, 0, 10 + lenVarintSize)
+            out.write(txPacketScratch, 0, length)
             out.flush()
         }
     }
@@ -399,6 +428,7 @@ class MasqueHttp2Tunnel(
         const val MASQUE_SNI = MasqueTlsConfig.DEFAULT_MASQUE_SNI
         private val H2_PREFACE = "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".toByteArray(StandardCharsets.US_ASCII)
 
+        private const val IO_BUFFER_SIZE = 32 * 1024
         private const val FRAME_DATA = 0x0
         private const val FRAME_HEADERS = 0x1
         private const val FRAME_RST_STREAM = 0x3

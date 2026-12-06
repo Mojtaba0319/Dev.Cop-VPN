@@ -24,6 +24,7 @@ import java.security.PublicKey
 import java.security.cert.X509Certificate
 import java.time.Duration
 import java.util.AbstractMap
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -39,6 +40,8 @@ class MasqueHttp3Tunnel(
     private val peerPublicKey: PublicKey?,
     private val sni: String = MasqueTlsConfig.DEFAULT_MASQUE_SNI,
     private val connectTimeoutMs: Long = 7_000L,
+    private val sharedCallbackExecutor: ExecutorService? = null,
+    private val sharedDatagramExecutor: ExecutorService? = null,
     private val protectDatagramSocket: (DatagramSocket) -> Boolean
 ) : MasqueTunnel {
 
@@ -49,8 +52,8 @@ class MasqueHttp3Tunnel(
     private var qpackEncStream: QuicStream? = null
     private var qpackDecStream: QuicStream? = null
     private var connectStream: QuicStream? = null
-    private val callbackExecutor = Executors.newSingleThreadExecutor()
-    private val datagramExecutor = Executors.newSingleThreadExecutor()
+    private var ownedCallbackExecutor: ExecutorService? = null
+    private var ownedDatagramExecutor: ExecutorService? = null
     private val closed = AtomicBoolean(false)
 
     @Volatile
@@ -90,7 +93,7 @@ class MasqueHttp3Tunnel(
                     .applicationProtocol("h3")
                     .connectionIdLength(20)
                     .connectTimeout(Duration.ofMillis(connectTimeoutMs))
-                    .maxIdleTimeout(Duration.ofSeconds(30))
+                    .maxIdleTimeout(Duration.ofSeconds(120))
                     .clientCertificate(clientCertificate)
                     .clientCertificateKey(clientPrivateKey)
                     .customTrustManager(DerCertGenerator.createPinningTrustManager(peerPublicKey, resolvedSni))
@@ -106,8 +109,13 @@ class MasqueHttp3Tunnel(
 
                 quicConnection = conn
 
+                val cbExecutor = sharedCallbackExecutor
+                    ?: Executors.newSingleThreadExecutor().also { ownedCallbackExecutor = it }
+                val dgExecutor = sharedDatagramExecutor
+                    ?: Executors.newSingleThreadExecutor().also { ownedDatagramExecutor = it }
+
                 conn.setPeerInitiatedStreamCallback { stream ->
-                    callbackExecutor.execute {
+                    cbExecutor.execute {
                         handleServerUniStream(stream, serverSettingsReady)
                     }
                 }
@@ -122,7 +130,7 @@ class MasqueHttp3Tunnel(
                     if (hdrLen < datagram.size) {
                         onPacketReceived(datagram.copyOfRange(hdrLen, datagram.size))
                     }
-                }, datagramExecutor)
+                }, dgExecutor)
 
                 conn.connect()
 
@@ -290,20 +298,19 @@ class MasqueHttp3Tunnel(
     }
 
     override fun sendPacket(packet: ByteArray, length: Int) {
-        if (closed.get()) return
+        if (closed.get() || length <= 0 || length > packet.size) return
         val conn = quicConnection ?: return
         val prefix = datagramPrefix
         if (prefix.isEmpty()) return
 
-        val copy = packet.copyOf(length)
-        if (!IpPacketValidator.prepareOutgoingPacket(copy, length)) return
-
-        val out = ByteArray(prefix.size + length)
-        System.arraycopy(prefix, 0, out, 0, prefix.size)
-        System.arraycopy(copy, 0, out, prefix.size, length)
-
+        val totalSize = prefix.size + length
         val maxSize = conn.maxDatagramDataSize()
-        if (maxSize > 0 && out.size > maxSize) return
+        if (maxSize > 0 && totalSize > maxSize) return
+
+        val out = ByteArray(totalSize)
+        System.arraycopy(prefix, 0, out, 0, prefix.size)
+        System.arraycopy(packet, 0, out, prefix.size, length)
+        if (!IpPacketValidator.prepareOutgoingPacket(out, prefix.size, length)) return
 
         runCatching {
             conn.sendDatagram(out)
@@ -327,8 +334,10 @@ class MasqueHttp3Tunnel(
         runCatching { qpackEncStream?.outputStream?.close() }
         runCatching { qpackDecStream?.outputStream?.close() }
         runCatching { quicConnection?.close() }
-        runCatching { callbackExecutor.shutdownNow() }
-        runCatching { datagramExecutor.shutdownNow() }
+        runCatching { ownedCallbackExecutor?.shutdownNow() }
+        ownedCallbackExecutor = null
+        runCatching { ownedDatagramExecutor?.shutdownNow() }
+        ownedDatagramExecutor = null
     }
 
     private fun readExactly(input: InputStream, dest: ByteArray) {

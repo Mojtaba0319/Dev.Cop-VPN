@@ -2,7 +2,7 @@ package com.devcop.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -37,21 +37,29 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.devcop.app.R
 import com.devcop.app.masque.ProtocolConflict
 import com.devcop.app.masque.ProtocolConflictResolver
+import com.devcop.app.ui.theme.AppStrings
 import com.devcop.app.ui.theme.getStrings
 import com.devcop.app.ui.viewmodel.TrafficStats
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 @Composable
 fun MainVpnScreen(
     isConnected: Boolean,
     isConnecting: Boolean,
-    connectionTime: String,
-    trafficStats: TrafficStats,
-    currentPing: Int,
+    isPageVisible: Boolean = true,
+    connectionTimeFlow: StateFlow<String>,
+    trafficStatsFlow: StateFlow<TrafficStats>,
+    currentPingFlow: StateFlow<Int>,
     protocolVersion: String,
     activeProtocolUsed: String,
     activeEndpoint: String,
@@ -88,56 +96,6 @@ fun MainVpnScreen(
         Color(0xFF3B82F6)
     } else {
         primaryColor
-    }
-
-    // Rolling real throughput history updated strictly every 1 second using per-packet totals
-    val latestTrafficStats by rememberUpdatedState(trafficStats)
-    val downHistory = remember { mutableStateListOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f) }
-    val upHistory = remember { mutableStateListOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f) }
-    var prevDown by remember { mutableDoubleStateOf(0.0) }
-    var prevUp by remember { mutableDoubleStateOf(0.0) }
-
-    LaunchedEffect(isConnected) {
-        if (!isConnected) {
-            prevDown = 0.0
-            prevUp = 0.0
-            for (i in 0 until downHistory.size) {
-                downHistory[i] = 0f
-                upHistory[i] = 0f
-            }
-        } else {
-            prevDown = latestTrafficStats.downloadMB
-            prevUp = latestTrafficStats.uploadMB
-            while (isActive) {
-                delay(1000L)
-                val currentDown = latestTrafficStats.downloadMB
-                val currentUp = latestTrafficStats.uploadMB
-                val deltaDown = ((currentDown - prevDown).coerceAtLeast(0.0) * 1024.0).toFloat()
-                val deltaUp = ((currentUp - prevUp).coerceAtLeast(0.0) * 1024.0).toFloat()
-                prevDown = currentDown
-                prevUp = currentUp
-
-                downHistory.removeAt(0)
-                downHistory.add(deltaDown)
-                upHistory.removeAt(0)
-                upHistory.add(deltaUp)
-            }
-        }
-    }
-
-    val animatedDown = downHistory.mapIndexed { idx, value ->
-        animateFloatAsState(
-            targetValue = value,
-            animationSpec = tween(durationMillis = 700),
-            label = "down_$idx"
-        ).value
-    }
-    val animatedUp = upHistory.mapIndexed { idx, value ->
-        animateFloatAsState(
-            targetValue = value,
-            animationSpec = tween(durationMillis = 700),
-            label = "up_$idx"
-        ).value
     }
 
     if (showConflictDialog && protocolConflict != null) {
@@ -399,114 +357,18 @@ fun MainVpnScreen(
 
             if (isConnected) {
                 Spacer(modifier = Modifier.height(14.dp))
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${strings.duration}: $connectionTime",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = primaryColor
-                        )
-
-                        // Real-time Latency (Ping) Display
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                Icons.Default.NetworkPing,
-                                contentDescription = "Ping",
-                                tint = downloadColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (currentPing > 0) "Ping: $currentPing ms" else "Ping: -- ms",
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = downloadColor
-                            )
-                        }
-                    }
-
-                    if (activeProtocolUsed.isNotBlank() || activeEndpoint.isNotBlank()) {
-                        Text(
-                            text = listOf(activeProtocolUsed, activeEndpoint).filter { it.isNotBlank() }.joinToString(" • "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    // Animated Traffic Visualizer (Per-packet data updated every 1 second)
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(90.dp)
-                            .testTag("traffic_chart"),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.ArrowDownward, contentDescription = null, tint = downloadColor, modifier = Modifier.size(14.dp))
-                                    Text(text = " ${strings.download}: ${String.format("%.2f", trafficStats.downloadMB)} MB", style = MaterialTheme.typography.labelSmall)
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.ArrowUpward, contentDescription = null, tint = uploadColor, modifier = Modifier.size(14.dp))
-                                    Text(text = " ${strings.upload}: ${String.format("%.2f", trafficStats.uploadMB)} MB", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-
-                            Spacer(modifier = Modifier.height(4.dp))
-
-                            Canvas(modifier = Modifier.fillMaxSize()) {
-                                val width = size.width
-                                val height = size.height
-                                val maxVal = maxOf(
-                                    animatedDown.maxOrNull() ?: 1f,
-                                    animatedUp.maxOrNull() ?: 1f,
-                                    1f
-                                )
-
-                                val pathDown = Path()
-                                val pathUp = Path()
-                                val points = animatedDown.size
-                                val stepX = width / (points - 1).coerceAtLeast(1)
-
-                                for (i in 0 until points) {
-                                    val x = i * stepX
-                                    val normDown = (animatedDown[i] / maxVal).coerceIn(0f, 1f)
-                                    val normUp = (animatedUp[i] / maxVal).coerceIn(0f, 1f)
-                                    val yDown = height - (height * 0.1f + normDown * height * 0.8f)
-                                    val yUp = height - (height * 0.1f + normUp * height * 0.8f)
-
-                                    if (i == 0) {
-                                        pathDown.moveTo(x, yDown)
-                                        pathUp.moveTo(x, yUp)
-                                    } else {
-                                        pathDown.lineTo(x, yDown)
-                                        pathUp.lineTo(x, yUp)
-                                    }
-                                }
-
-                                drawPath(pathDown, color = downloadColor, style = Stroke(width = 3.dp.toPx()))
-                                drawPath(pathUp, color = uploadColor, style = Stroke(width = 3.dp.toPx()))
-                            }
-                        }
-                    }
-                }
+                ConnectedTelemetrySection(
+                    isPageVisible = isPageVisible,
+                    connectionTimeFlow = connectionTimeFlow,
+                    trafficStatsFlow = trafficStatsFlow,
+                    currentPingFlow = currentPingFlow,
+                    activeProtocolUsed = activeProtocolUsed,
+                    activeEndpoint = activeEndpoint,
+                    primaryColor = primaryColor,
+                    downloadColor = downloadColor,
+                    uploadColor = uploadColor,
+                    strings = strings
+                )
             }
         }
 
@@ -655,6 +517,182 @@ fun MainVpnScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConnectedTelemetrySection(
+    isPageVisible: Boolean,
+    connectionTimeFlow: StateFlow<String>,
+    trafficStatsFlow: StateFlow<TrafficStats>,
+    currentPingFlow: StateFlow<Int>,
+    activeProtocolUsed: String,
+    activeEndpoint: String,
+    primaryColor: Color,
+    downloadColor: Color,
+    uploadColor: Color,
+    strings: AppStrings
+) {
+    val connectionTime by connectionTimeFlow.collectAsStateWithLifecycle()
+    val trafficStats by trafficStatsFlow.collectAsStateWithLifecycle()
+    val currentPing by currentPingFlow.collectAsStateWithLifecycle()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestTrafficStats by rememberUpdatedState(trafficStats)
+    val prevDownPoints = remember { FloatArray(8) }
+    val currDownPoints = remember { FloatArray(8) }
+    val prevUpPoints = remember { FloatArray(8) }
+    val currUpPoints = remember { FloatArray(8) }
+    val transitionProgress = remember { Animatable(1f) }
+    val pathDown = remember { Path() }
+    val pathUp = remember { Path() }
+
+    LaunchedEffect(isPageVisible, lifecycleOwner) {
+        if (!isPageVisible) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var prevDown = latestTrafficStats.downloadMB
+            var prevUp = latestTrafficStats.uploadMB
+            while (isActive) {
+                delay(1000L)
+                val currentDown = latestTrafficStats.downloadMB
+                val currentUp = latestTrafficStats.uploadMB
+                val deltaDown = ((currentDown - prevDown).coerceAtLeast(0.0) * 1024.0).toFloat()
+                val deltaUp = ((currentUp - prevUp).coerceAtLeast(0.0) * 1024.0).toFloat()
+                prevDown = currentDown
+                prevUp = currentUp
+
+                System.arraycopy(currDownPoints, 0, prevDownPoints, 0, 8)
+                System.arraycopy(currUpPoints, 0, prevUpPoints, 0, 8)
+                for (i in 0 until 7) {
+                    currDownPoints[i] = currDownPoints[i + 1]
+                    currUpPoints[i] = currUpPoints[i + 1]
+                }
+                currDownPoints[7] = deltaDown
+                currUpPoints[7] = deltaUp
+
+                val hasMotion = (0 until 8).any { idx ->
+                    prevDownPoints[idx] != currDownPoints[idx] || prevUpPoints[idx] != currUpPoints[idx]
+                }
+                if (hasMotion) {
+                    launch {
+                        transitionProgress.snapTo(0f)
+                        transitionProgress.animateTo(1f, animationSpec = tween(durationMillis = 450))
+                    }
+                }
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "${strings.duration}: $connectionTime",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+                color = primaryColor
+            )
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.NetworkPing,
+                    contentDescription = "Ping",
+                    tint = downloadColor,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = if (currentPing > 0) "Ping: $currentPing ms" else "Ping: -- ms",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = downloadColor
+                )
+            }
+        }
+
+        if (activeProtocolUsed.isNotBlank() || activeEndpoint.isNotBlank()) {
+            Text(
+                text = listOf(activeProtocolUsed, activeEndpoint).filter { it.isNotBlank() }.joinToString(" • "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(90.dp)
+                .testTag("traffic_chart"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ArrowDownward, contentDescription = null, tint = downloadColor, modifier = Modifier.size(14.dp))
+                        Text(text = " ${strings.download}: ${String.format("%.2f", trafficStats.downloadMB)} MB", style = MaterialTheme.typography.labelSmall)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ArrowUpward, contentDescription = null, tint = uploadColor, modifier = Modifier.size(14.dp))
+                        Text(text = " ${strings.upload}: ${String.format("%.2f", trafficStats.uploadMB)} MB", style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val width = size.width
+                    val height = size.height
+                    val t = transitionProgress.value
+
+                    var maxVal = 1f
+                    for (i in 0 until 8) {
+                        val d = prevDownPoints[i] + (currDownPoints[i] - prevDownPoints[i]) * t
+                        val u = prevUpPoints[i] + (currUpPoints[i] - prevUpPoints[i]) * t
+                        if (d > maxVal) maxVal = d
+                        if (u > maxVal) maxVal = u
+                    }
+
+                    pathDown.reset()
+                    pathUp.reset()
+                    val stepX = width / 7f
+
+                    for (i in 0 until 8) {
+                        val d = prevDownPoints[i] + (currDownPoints[i] - prevDownPoints[i]) * t
+                        val u = prevUpPoints[i] + (currUpPoints[i] - prevUpPoints[i]) * t
+                        val x = i * stepX
+                        val normDown = (d / maxVal).coerceIn(0f, 1f)
+                        val normUp = (u / maxVal).coerceIn(0f, 1f)
+                        val yDown = height - (height * 0.1f + normDown * height * 0.8f)
+                        val yUp = height - (height * 0.1f + normUp * height * 0.8f)
+
+                        if (i == 0) {
+                            pathDown.moveTo(x, yDown)
+                            pathUp.moveTo(x, yUp)
+                        } else {
+                            pathDown.lineTo(x, yDown)
+                            pathUp.lineTo(x, yUp)
+                        }
+                    }
+
+                    drawPath(pathDown, color = downloadColor, style = Stroke(width = 3.dp.toPx()))
+                    drawPath(pathUp, color = uploadColor, style = Stroke(width = 3.dp.toPx()))
                 }
             }
         }

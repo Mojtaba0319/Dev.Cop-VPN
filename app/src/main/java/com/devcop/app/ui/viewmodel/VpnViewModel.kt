@@ -43,15 +43,18 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
 
     val connectionState: StateFlow<VpnConnectionState> = VpnStateHolder.runtime
         .map { it.state }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, VpnStateHolder.runtime.value.state)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), VpnStateHolder.runtime.value.state)
 
     val isConnected: StateFlow<Boolean> = VpnStateHolder.runtime
         .map { it.state == VpnConnectionState.CONNECTED }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
     val isConnecting: StateFlow<Boolean> = VpnStateHolder.runtime
         .map { it.state == VpnConnectionState.CONNECTING }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
     val trafficStats: StateFlow<TrafficStats> = VpnStateHolder.runtime
         .map { rt ->
@@ -60,15 +63,18 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
                 uploadMB = rt.txBytes / (1024.0 * 1024.0)
             )
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, TrafficStats(0.0, 0.0))
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), TrafficStats(0.0, 0.0))
 
     val currentPing: StateFlow<Int> = VpnStateHolder.runtime
         .map { it.pingMs }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0)
 
     val activeProtocolUsed: StateFlow<String> = VpnStateHolder.runtime
         .map { it.activeProtocol }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, "")
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), "")
 
     private val _connectionTime = MutableStateFlow("00:00:00")
     val connectionTime: StateFlow<String> = _connectionTime.asStateFlow()
@@ -128,26 +134,37 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Run the visible duration clock only during an active connection; collectLatest
-        // cancels the timer immediately when the VPN disconnects.
+        // Run the visible duration clock only during an active connection while the UI is visible;
+        // collectLatest cancels the timer immediately when backgrounded or disconnected.
         viewModelScope.launch {
-            VpnStateHolder.runtime
-                .map { runtime ->
-                    runtime.connectedSinceMs.takeIf { runtime.state == VpnConnectionState.CONNECTED } ?: 0L
-                }
+            combine(
+                VpnStateHolder.runtime
+                    .map { runtime ->
+                        runtime.connectedSinceMs.takeIf { runtime.state == VpnConnectionState.CONNECTED } ?: 0L
+                    }
+                    .distinctUntilChanged(),
+                VpnStateHolder.isUiVisible
+            ) { connectedSinceMs, uiVisible ->
+                connectedSinceMs to uiVisible
+            }
                 .distinctUntilChanged()
-                .collectLatest { connectedSinceMs ->
+                .collectLatest { (connectedSinceMs, uiVisible) ->
                     if (connectedSinceMs <= 0L) {
                         _connectionTime.value = "00:00:00"
                     } else {
-                        while (true) {
+                        fun formatElapsed(): String {
                             val elapsedSec = ((System.currentTimeMillis() - connectedSinceMs) / 1000L)
                                 .coerceAtLeast(0L)
                             val hrs = elapsedSec / 3600L
                             val mins = (elapsedSec % 3600L) / 60L
                             val secs = elapsedSec % 60L
-                            _connectionTime.value = String.format("%02d:%02d:%02d", hrs, mins, secs)
+                            return String.format("%02d:%02d:%02d", hrs, mins, secs)
+                        }
+                        _connectionTime.value = formatElapsed()
+                        if (!uiVisible) return@collectLatest
+                        while (true) {
                             delay(1000L)
+                            _connectionTime.value = formatElapsed()
                         }
                     }
                 }

@@ -60,17 +60,22 @@ object HpackSupport {
      * Strips an optional varint context ID (0x00) from an HTTP Datagram capsule payload
      * while accepting bare IP packets directly, matching Aether `masque::strip_datagram_context`.
      */
-    fun stripDatagramContext(payload: ByteArray): ByteArray? {
-        if (payload.isEmpty()) return null
-        val ctx = QuicVarint.parse(payload, 0, payload.size)
-        if (ctx != null && ctx.value == 0L && ctx.bytesRead < payload.size) {
-            val innerLen = payload.size - ctx.bytesRead
-            if (looksLikeIpPacket(payload, ctx.bytesRead, innerLen)) {
-                return payload.copyOfRange(ctx.bytesRead, payload.size)
+    fun stripDatagramContext(payload: ByteArray): ByteArray? =
+        stripDatagramContextSlice(payload, 0, payload.size)
+
+    fun stripDatagramContextSlice(buf: ByteArray, offset: Int, length: Int): ByteArray? {
+        if (length <= 0 || offset < 0 || offset + length > buf.size) return null
+        val limit = offset + length
+        val ctx = QuicVarint.parse(buf, offset, limit)
+        if (ctx != null && ctx.value == 0L && ctx.bytesRead < length) {
+            val innerOffset = offset + ctx.bytesRead
+            val innerLen = length - ctx.bytesRead
+            if (looksLikeIpPacket(buf, innerOffset, innerLen)) {
+                return buf.copyOfRange(innerOffset, limit)
             }
         }
-        if (looksLikeIpPacket(payload, 0, payload.size)) {
-            return payload
+        if (looksLikeIpPacket(buf, offset, length)) {
+            return if (offset == 0 && length == buf.size) buf else buf.copyOfRange(offset, limit)
         }
         return null
     }

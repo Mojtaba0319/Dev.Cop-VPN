@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -31,7 +32,10 @@ import java.security.KeyPair
 import java.security.PrivateKey
 import java.security.PublicKey
 import java.security.cert.X509Certificate
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
 
 object MasqueEndpointScanner {
@@ -135,6 +139,9 @@ object MasqueEndpointScanner {
         val resultChannel = Channel<ScannedEndpoint?>(capacity = Channel.UNLIMITED)
         val workerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val probedCount = AtomicInteger(0)
+        val useHttp3AtAll = protocolVersion != "HTTP/2 MASQUE"
+        val sharedCallbackExec = if (useHttp3AtAll) Executors.newFixedThreadPool(4) else null
+        val sharedDatagramExec = if (useHttp3AtAll) Executors.newFixedThreadPool(4) else null
 
         repeat(strategy.concurrency.coerceAtMost(candidates.size)) {
             workerScope.launch {
@@ -151,7 +158,9 @@ object MasqueEndpointScanner {
                         localIpv4Bytes = localIpv4Bytes,
                         dataCheck = dataCheck,
                         ironclad = ironclad,
-                        timeoutMs = strategy.perProbeTimeoutMs
+                        timeoutMs = strategy.perProbeTimeoutMs,
+                        sharedCallbackExec = sharedCallbackExec,
+                        sharedDatagramExec = sharedDatagramExec
                     )
                     onCandidateResult?.invoke(AetherEndpoint.formatHostPort(ip, port), verified)
                     resultChannel.trySend(verified)
@@ -217,6 +226,8 @@ object MasqueEndpointScanner {
         } finally {
             workerScope.cancel()
             resultChannel.close()
+            runCatching { sharedCallbackExec?.shutdownNow() }
+            runCatching { sharedDatagramExec?.shutdownNow() }
         }
 
         if (discovered.isEmpty()) return@withContext emptyList()
@@ -266,23 +277,25 @@ object MasqueEndpointScanner {
         localIpv4Bytes: ByteArray,
         dataCheck: Boolean,
         ironclad: Boolean,
-        timeoutMs: Long
+        timeoutMs: Long,
+        sharedCallbackExec: ExecutorService?,
+        sharedDatagramExec: ExecutorService?
     ): ScannedEndpoint? {
         return when (protocolVersion) {
             "HTTP/2 MASQUE" -> verifyOverProtocol(
                 ip, port, useHttp3 = false, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
             )
             "HTTP/3 MASQUE" -> verifyOverProtocol(
                 ip, port, useHttp3 = true, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
             )
             else -> verifyOverProtocol(
                 ip, port, useHttp3 = true, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
             ) ?: verifyOverProtocol(
                 ip, port, useHttp3 = false, sni, clientCert, privateKey, peerPublicKey,
-                localIpv4Bytes, dataCheck, ironclad, timeoutMs
+                localIpv4Bytes, dataCheck, ironclad, timeoutMs, sharedCallbackExec, sharedDatagramExec
             )
         }
     }
@@ -298,7 +311,9 @@ object MasqueEndpointScanner {
         localIpv4Bytes: ByteArray,
         dataCheck: Boolean,
         ironclad: Boolean,
-        timeoutMs: Long
+        timeoutMs: Long,
+        sharedCallbackExec: ExecutorService?,
+        sharedDatagramExec: ExecutorService?
     ): ScannedEndpoint? {
         val packetChannel = Channel<ByteArray>(capacity = 32)
         val tunnel: MasqueTunnel = if (useHttp3) {
@@ -310,6 +325,8 @@ object MasqueEndpointScanner {
                 peerPublicKey = peerPublicKey,
                 sni = sni,
                 connectTimeoutMs = timeoutMs,
+                sharedCallbackExecutor = sharedCallbackExec,
+                sharedDatagramExecutor = sharedDatagramExec,
                 protectDatagramSocket = { true }
             )
         } else {
@@ -328,37 +345,46 @@ object MasqueEndpointScanner {
         val startNs = System.nanoTime()
         return try {
             withTimeout(timeoutMs) {
-                tunnel.connect(
-                    onPacketReceived = { pkt -> packetChannel.trySend(pkt) },
-                    onDisconnected = { packetChannel.close() }
-                )
-
-                if (ironclad) {
-                    MasqueDataPlaneProbe.runIroncladHttp204Probe(
-                        localIpv4 = localIpv4Bytes,
-                        sendPacket = { pkt -> tunnel.sendPacket(pkt, pkt.size) },
-                        incomingPackets = packetChannel,
-                        timeoutMs = minOf(timeoutMs, MasqueDataPlaneProbe.IRONCLAD_TCPING_TIMEOUT_MS)
+                val cancelHandle = coroutineContext[Job]?.invokeOnCompletion { cause ->
+                    if (cause != null) {
+                        runCatching { tunnel.close() }
+                    }
+                }
+                try {
+                    tunnel.connect(
+                        onPacketReceived = { pkt -> packetChannel.trySend(pkt) },
+                        onDisconnected = { packetChannel.close() }
                     )
-                } else if (dataCheck) {
-                    val probePacket = MasqueDataPlaneProbe.buildDnsProbePacket(localIpv4Bytes)
-                    tunnel.sendPacket(probePacket, probePacket.size)
-                    var successes = 0
-                    var lastSendMs = System.currentTimeMillis()
-                    while (successes < MasqueDataPlaneProbe.DATA_PROBE_REQUIRED_SUCCESSES) {
-                        val waitSlice = (MasqueDataPlaneProbe.DATA_PROBE_RESEND_MS -
-                            (System.currentTimeMillis() - lastSendMs)).coerceIn(50L, 250L)
-                        val received = withTimeoutOrNull(waitSlice) { packetChannel.receive() }
-                        if (received != null && HpackSupport.looksLikeIpPacket(received)) {
-                            successes++
-                            if (successes >= MasqueDataPlaneProbe.DATA_PROBE_REQUIRED_SUCCESSES) break
-                            tunnel.sendPacket(probePacket, probePacket.size)
-                            lastSendMs = System.currentTimeMillis()
-                        } else if (System.currentTimeMillis() - lastSendMs >= MasqueDataPlaneProbe.DATA_PROBE_RESEND_MS) {
-                            tunnel.sendPacket(probePacket, probePacket.size)
-                            lastSendMs = System.currentTimeMillis()
+
+                    if (ironclad) {
+                        MasqueDataPlaneProbe.runIroncladHttp204Probe(
+                            localIpv4 = localIpv4Bytes,
+                            sendPacket = { pkt -> tunnel.sendPacket(pkt, pkt.size) },
+                            incomingPackets = packetChannel,
+                            timeoutMs = minOf(timeoutMs, MasqueDataPlaneProbe.IRONCLAD_TCPING_TIMEOUT_MS)
+                        )
+                    } else if (dataCheck) {
+                        val probePacket = MasqueDataPlaneProbe.buildDnsProbePacket(localIpv4Bytes)
+                        tunnel.sendPacket(probePacket, probePacket.size)
+                        var successes = 0
+                        var lastSendMs = System.currentTimeMillis()
+                        while (successes < MasqueDataPlaneProbe.DATA_PROBE_REQUIRED_SUCCESSES) {
+                            val waitSlice = (MasqueDataPlaneProbe.DATA_PROBE_RESEND_MS -
+                                (System.currentTimeMillis() - lastSendMs)).coerceIn(50L, 250L)
+                            val received = withTimeoutOrNull(waitSlice) { packetChannel.receive() }
+                            if (received != null && HpackSupport.looksLikeIpPacket(received)) {
+                                successes++
+                                if (successes >= MasqueDataPlaneProbe.DATA_PROBE_REQUIRED_SUCCESSES) break
+                                tunnel.sendPacket(probePacket, probePacket.size)
+                                lastSendMs = System.currentTimeMillis()
+                            } else if (System.currentTimeMillis() - lastSendMs >= MasqueDataPlaneProbe.DATA_PROBE_RESEND_MS) {
+                                tunnel.sendPacket(probePacket, probePacket.size)
+                                lastSendMs = System.currentTimeMillis()
+                            }
                         }
                     }
+                } finally {
+                    cancelHandle?.dispose()
                 }
             }
 

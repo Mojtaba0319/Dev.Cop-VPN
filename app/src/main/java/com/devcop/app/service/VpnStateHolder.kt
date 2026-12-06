@@ -29,8 +29,18 @@ object VpnStateHolder {
     private val _runtime = MutableStateFlow(VpnRuntimeState())
     val runtime: StateFlow<VpnRuntimeState> = _runtime.asStateFlow()
 
+    private val _isUiVisible = MutableStateFlow(false)
+    val isUiVisible: StateFlow<Boolean> = _isUiVisible.asStateFlow()
+
     private val rxCounter = AtomicLong(0L)
     private val txCounter = AtomicLong(0L)
+
+    fun setUiVisible(visible: Boolean) {
+        _isUiVisible.value = visible
+        if (visible) {
+            flushBytes()
+        }
+    }
 
     fun setConnecting(endpoint: String, protocol: String) {
         rxCounter.set(0L)

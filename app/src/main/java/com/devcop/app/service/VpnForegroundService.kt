@@ -10,6 +10,7 @@ import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.devcop.app.MainActivity
@@ -31,6 +32,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.FileInputStream
@@ -183,20 +185,29 @@ class VpnForegroundService : VpnService() {
                 // Start TUN -> Tunnel packet pump
                 startTunReader(pfd, tunnel, settings.mtu)
 
-                // Keep traffic charts responsive while reducing HTTP/2 keepalive traffic on mobile radios.
+                // Only poll byte counters & tunnel RTT while UI is visible and screen is interactive.
+                // When backgrounded or screen-off, suspend cleanly so CPU and mobile radio can sleep.
+                val powerManager = getSystemService(PowerManager::class.java)
                 pingJob = serviceScope.launch {
-                    var elapsedSincePingMs = 0L
-                    while (isActive && !isTearingDown.get()) {
-                        VpnStateHolder.flushBytes()
-                        elapsedSincePingMs += METRICS_INTERVAL_MS
-                        if (elapsedSincePingMs >= PING_INTERVAL_MS) {
-                            elapsedSincePingMs = 0L
-                            val ping = runCatching { tunnel.measurePingMs() }.getOrNull()
-                            if (ping != null && ping > 0) {
-                                VpnStateHolder.updatePing(ping)
+                    VpnStateHolder.isUiVisible.collectLatest { uiVisible ->
+                        if (!uiVisible) return@collectLatest
+                        var elapsedSincePingMs = PING_INTERVAL_MS
+                        while (isActive && !isTearingDown.get()) {
+                            if (powerManager?.isInteractive != false) {
+                                VpnStateHolder.flushBytes()
+                                if (elapsedSincePingMs >= PING_INTERVAL_MS) {
+                                    elapsedSincePingMs = 0L
+                                    val ping = runCatching { tunnel.measurePingMs() }.getOrNull()
+                                    if (ping != null && ping > 0) {
+                                        VpnStateHolder.updatePing(ping)
+                                    }
+                                }
+                                delay(METRICS_INTERVAL_MS)
+                                elapsedSincePingMs += METRICS_INTERVAL_MS
+                            } else {
+                                delay(SCREEN_OFF_POLL_MS)
                             }
                         }
-                        delay(METRICS_INTERVAL_MS)
                     }
                 }
             } catch (ce: CancellationException) {
@@ -459,7 +470,8 @@ class VpnForegroundService : VpnService() {
         private const val NOTIFICATION_ID = 1001
         private const val DEFAULT_ENDPOINT = "162.159.198.2:443"
         private const val METRICS_INTERVAL_MS = 1_000L
-        private const val PING_INTERVAL_MS = 15_000L
+        private const val PING_INTERVAL_MS = 20_000L
+        private const val SCREEN_OFF_POLL_MS = 5_000L
 
         const val ACTION_CONNECT = "com.devcop.app.action.CONNECT"
         const val ACTION_DISCONNECT = "com.devcop.app.action.DISCONNECT"

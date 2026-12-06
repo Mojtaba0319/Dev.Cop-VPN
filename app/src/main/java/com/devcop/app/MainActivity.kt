@@ -44,7 +44,9 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.devcop.app.service.VpnStateHolder
 import com.devcop.app.ui.components.VpnScreen
 import com.devcop.app.ui.screens.AboutScreen
 import com.devcop.app.ui.screens.EndpointScannerScreen
@@ -96,6 +98,16 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onStart() {
+        super.onStart()
+        VpnStateHolder.setUiVisible(true)
+    }
+
+    override fun onStop() {
+        VpnStateHolder.setUiVisible(false)
+        super.onStop()
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -105,23 +117,20 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
     val pagerState = rememberPagerState(pageCount = { 5 })
     val coroutineScope = rememberCoroutineScope()
 
-    val isConnected by viewModel.isConnected.collectAsState()
-    val isConnecting by viewModel.isConnecting.collectAsState()
-    val connectionTime by viewModel.connectionTime.collectAsState()
-    val trafficStats by viewModel.trafficStats.collectAsState()
-    val currentPing by viewModel.currentPing.collectAsState()
-    val activeProtocolUsed by viewModel.activeProtocolUsed.collectAsState()
-    val statusError by viewModel.statusError.collectAsState()
-    val currentKey by viewModel.currentKey.collectAsState()
-    val isGeneratingKey by viewModel.isGeneratingKey.collectAsState()
-    val keyGenError by viewModel.keyGenError.collectAsState()
-    val scannedEndpoints by viewModel.scannedEndpoints.collectAsState()
-    val isScanning by viewModel.isScanning.collectAsState()
-    val scanProgress by viewModel.scanProgress.collectAsState()
-    val scanError by viewModel.scanError.collectAsState()
-    val scanLog by viewModel.scanLog.collectAsState()
-    val settings by viewModel.settings.collectAsState()
-    val protocolConflict by viewModel.protocolConflict.collectAsState()
+    val isConnected by viewModel.isConnected.collectAsStateWithLifecycle()
+    val isConnecting by viewModel.isConnecting.collectAsStateWithLifecycle()
+    val activeProtocolUsed by viewModel.activeProtocolUsed.collectAsStateWithLifecycle()
+    val statusError by viewModel.statusError.collectAsStateWithLifecycle()
+    val currentKey by viewModel.currentKey.collectAsStateWithLifecycle()
+    val isGeneratingKey by viewModel.isGeneratingKey.collectAsStateWithLifecycle()
+    val keyGenError by viewModel.keyGenError.collectAsStateWithLifecycle()
+    val scannedEndpoints by viewModel.scannedEndpoints.collectAsStateWithLifecycle()
+    val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
+    val scanProgress by viewModel.scanProgress.collectAsStateWithLifecycle()
+    val scanError by viewModel.scanError.collectAsStateWithLifecycle()
+    val scanLog by viewModel.scanLog.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val protocolConflict by viewModel.protocolConflict.collectAsStateWithLifecycle()
 
     val strings = getStrings(settings.language)
 
@@ -237,9 +246,10 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
                 0 -> MainVpnScreen(
                     isConnected = isConnected,
                     isConnecting = isConnecting,
-                    connectionTime = connectionTime,
-                    trafficStats = trafficStats,
-                    currentPing = currentPing,
+                    isPageVisible = pagerState.currentPage == 0,
+                    connectionTimeFlow = viewModel.connectionTime,
+                    trafficStatsFlow = viewModel.trafficStats,
+                    currentPingFlow = viewModel.currentPing,
                     protocolVersion = settings.protocolVersion,
                     activeProtocolUsed = activeProtocolUsed,
                     activeEndpoint = currentKey.endpoint,
