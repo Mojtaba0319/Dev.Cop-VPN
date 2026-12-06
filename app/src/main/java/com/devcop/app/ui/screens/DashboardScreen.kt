@@ -34,7 +34,7 @@ fun DashboardScreen(
     ) {
         item {
             Text(
-                text = "DevCop Dashboard",
+                text = "Zarare VPN VIP Dashboard",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onBackground

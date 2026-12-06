@@ -330,7 +330,7 @@ class VpnForegroundService : VpnService() {
 
     private fun buildBaseTunBuilder(account: MasqueAccount, settings: VpnSettings): Builder {
         return Builder().apply {
-            setSession("Dev.Cop VPN")
+            setSession("Zarare VPN VIP")
             setMtu(settings.mtu)
             addAddress(account.ipv4.ifBlank { "172.16.0.2" }, 32)
             addRoute("0.0.0.0", 0)
@@ -398,7 +398,7 @@ class VpnForegroundService : VpnService() {
         if (existing == null) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Dev.Cop VPN Tunnel",
+                "Zarare VPN VIP Tunnel",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "Active MASQUE VPN connection status"

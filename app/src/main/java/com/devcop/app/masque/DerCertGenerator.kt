@@ -64,7 +64,7 @@ object DerCertGenerator {
      * Generates a self-signed X.509 v3 certificate signed with SHA256withECDSA
      * carrying the provided ECDSA NIST P-256 keypair, matching usque's cert enrollment.
      */
-    fun generateSelfSignedX509(keyPair: KeyPair, commonName: String = "DevCop MASQUE"): X509Certificate {
+    fun generateSelfSignedX509(keyPair: KeyPair, commonName: String = "Zarare VPN VIP MASQUE"): X509Certificate {
         val now = System.currentTimeMillis()
         val notBefore = Date(now - 3_600_000L)
         val notAfter = Date(now + 86_400_000L * 30L)

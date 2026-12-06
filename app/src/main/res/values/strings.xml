@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Dev.Cop VPN</string>
+    <string name="app_name">Zarare VPN VIP</string>
     <string name="nav_home">Home</string>
     <string name="nav_generator">Key Generator</string>
     <string name="nav_scanner">Endpoint Scanner</string>
