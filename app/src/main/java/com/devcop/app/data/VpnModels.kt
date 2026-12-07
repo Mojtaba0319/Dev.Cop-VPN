@@ -55,5 +55,12 @@ data class VpnSettings(
     val scanTransport: String = "HTTP/2 MASQUE", // HTTP/2, HTTP/3, or automatic H3->H2 fallback
     val scanAddress: String = "162.159.198.255",
     val scanPort: String = "443",
-    val zeroTrustScan: Boolean = false
+    val zeroTrustScan: Boolean = false,
+    // Telegram notification settings
+    val telegramEnabled: Boolean = false,
+    val telegramBotToken: String = "",        // User override; empty = use BuildConfig default
+    val telegramChatId: String = "",          // User override; empty = use BuildConfig default
+    val telegramNotifyConnect: Boolean = true,
+    val telegramNotifyDisconnect: Boolean = true,
+    val telegramSendLocation: Boolean = true
 )

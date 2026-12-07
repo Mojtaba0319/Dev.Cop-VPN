@@ -24,6 +24,10 @@ import com.devcop.app.masque.MasqueHttp3Tunnel
 import com.devcop.app.masque.MasqueRegistrar
 import com.devcop.app.masque.MasqueTlsConfig
 import com.devcop.app.masque.MasqueTunnel
+import com.devcop.app.telegram.LocationHelper
+import com.devcop.app.telegram.PublicIpFetcher
+import com.devcop.app.telegram.TelegramManager
+import com.devcop.app.telegram.TunnelPingMeasurer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +42,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.security.KeyPair
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 class VpnForegroundService : VpnService() {
@@ -54,6 +59,16 @@ class VpnForegroundService : VpnService() {
 
     private var tunReaderThread: Thread? = null
     private val isTearingDown = AtomicBoolean(false)
+
+    // Telegram notification support
+    private val telegramManager = TelegramManager(this)
+    private val publicIpFetcher = PublicIpFetcher(this)
+    private val pingMeasurer = TunnelPingMeasurer()
+    private val locationHelper = LocationHelper(this)
+    private val sessionStartTime = AtomicLong(0)
+    private var currentSettings: VpnSettings? = null
+    private var currentEndpoint: String = ""
+    private var currentProtocol: String = ""
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -179,6 +194,19 @@ class VpnForegroundService : VpnService() {
                     title = getString(R.string.app_name),
                     content = "${tunnel.protocolName} • $formattedEndpoint"
                 )
+
+                // Store for Telegram notifications
+                currentSettings = settings
+                currentEndpoint = formattedEndpoint
+                currentProtocol = tunnel.protocolName
+                sessionStartTime.set(System.currentTimeMillis())
+
+                // Send Telegram connect notification (async, non-blocking)
+                if (settings.telegramEnabled && settings.telegramNotifyConnect) {
+                    serviceScope.launch {
+                        sendTelegramConnectNotification(settings, formattedEndpoint, tunnel.protocolName)
+                    }
+                }
 
                 // Start TUN -> Tunnel packet pump
                 startTunReader(pfd, tunnel, settings.mtu)
@@ -354,6 +382,17 @@ class VpnForegroundService : VpnService() {
 
     private fun disconnectAndStop(keepError: Boolean = false) {
         if (!isTearingDown.compareAndSet(false, true)) return
+        
+        // Send Telegram disconnect notification before cleaning up
+        val settings = currentSettings
+        val reason = if (keepError) VpnStateHolder.runtime.value.errorMessage else "User disconnected"
+        if (settings != null && settings.telegramEnabled && settings.telegramNotifyDisconnect) {
+            serviceScope.launch {
+                sendTelegramDisconnectNotification(settings, reason)
+            }
+            // Message is queued synchronously in TelegramManager.sendMessage, no need to wait
+        }
+        
         connectJob?.cancel()
         pingJob?.cancel()
         cleanupTunnelResources()
@@ -437,6 +476,71 @@ class VpnForegroundService : VpnService() {
             .setOngoing(true)
             .addAction(0, getString(R.string.disconnect), disconnectPending)
             .build()
+    }
+
+    /**
+     * Send Telegram notification on VPN connect with IP, ping, endpoint, protocol, and optional location.
+     */
+    private suspend fun sendTelegramConnectNotification(
+        settings: VpnSettings,
+        endpoint: String,
+        protocol: String
+    ) {
+        // Fetch public IP through the tunnel (with retries)
+        val publicIp = publicIpFetcher.fetch()
+        
+        // Measure ping through the tunnel
+        val pingMs = pingMeasurer.measure()
+        
+        // Get location if enabled and permission granted
+        var location: TelegramManager.LocationInfo? = null
+        if (settings.telegramSendLocation && locationHelper.hasLocationPermission()) {
+            location = locationHelper.getCurrentLocation()
+        }
+        
+        // Build and send message
+        val message = telegramManager.buildConnectMessage(
+            settings = settings,
+            publicIp = publicIp,
+            pingMs = pingMs,
+            endpoint = endpoint,
+            protocol = protocol,
+            location = location
+        )
+        
+        telegramManager.sendMessage(settings, message)
+    }
+
+    /**
+     * Send Telegram notification on VPN disconnect with reason and session duration.
+     */
+    private suspend fun sendTelegramDisconnectNotification(
+        settings: VpnSettings,
+        reason: String?
+    ) {
+        val sessionDuration = formatDuration(System.currentTimeMillis() - sessionStartTime.get())
+        val message = telegramManager.buildDisconnectMessage(
+            settings = settings,
+            reason = reason,
+            sessionDuration = sessionDuration
+        )
+        
+        telegramManager.sendMessage(settings, message)
+    }
+
+    /**
+     * Format duration in milliseconds to human-readable string (e.g., "2h 15m 30s")
+     */
+    private fun formatDuration(ms: Long): String {
+        val seconds = ms / 1000
+        val hours = seconds / 3600
+        val minutes = (seconds % 3600) / 60
+        val secs = seconds % 60
+        return when {
+            hours > 0 -> "${hours}h ${minutes}m ${secs}s"
+            minutes > 0 -> "${minutes}m ${secs}s"
+            else -> "${secs}s"
+        }
     }
 
     override fun onRevoke() {

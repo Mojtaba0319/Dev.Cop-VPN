@@ -11,6 +11,8 @@ kwik = "0.12.3"
 agent15 = "4.0"
 qpack = "2.1"
 junit = "4.13.2"
+playServicesLocation = "21.2.0"
+kotlinxCoroutinesPlayServices = "1.8.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -29,6 +31,8 @@ tech-kwik-kwik = { group = "tech.kwik", name = "kwik", version.ref = "kwik" }
 tech-kwik-agent15 = { group = "tech.kwik", name = "agent15", version.ref = "agent15" }
 tech-kwik-qpack = { group = "tech.kwik", name = "qpack", version.ref = "qpack" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
+kotlinx-coroutines-play-services = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-play-services", version.ref = "kotlinxCoroutinesPlayServices" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

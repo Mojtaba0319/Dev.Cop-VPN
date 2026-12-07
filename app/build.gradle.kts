@@ -4,6 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
+import java.util.Properties
+import java.io.FileInputStream
+
 val releaseStoreFile = providers.gradleProperty("releaseStoreFile").orNull
 val releaseStorePassword = providers.gradleProperty("releaseStorePassword").orNull
 val releaseKeyAlias = providers.gradleProperty("releaseKeyAlias").orNull
@@ -14,6 +17,15 @@ val hasReleaseSigning = listOf(
     releaseKeyAlias,
     releaseKeyPassword
 ).all { !it.isNullOrBlank() }
+
+// Read local.properties for Telegram config (gitignored)
+val localProperties = Properties()
+val localPropertiesFile = file("local.properties")
+if (localPropertiesFile.exists()) {
+    localProperties.load(FileInputStream(localPropertiesFile))
+}
+val telegramBotToken = localProperties.getProperty("TELEGRAM_BOT_TOKEN") ?: ""
+val telegramChatId = localProperties.getProperty("TELEGRAM_CHAT_ID") ?: ""
 
 android {
     namespace = "com.devcop.app"
@@ -32,6 +44,10 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+
+        // BuildConfig fields for Telegram (from local.properties, never committed)
+        buildConfigField("String", "TELEGRAM_BOT_TOKEN_DEFAULT", "\"$telegramBotToken\"")
+        buildConfigField("String", "TELEGRAM_CHAT_ID_DEFAULT", "\"$telegramChatId\"")
     }
 
     signingConfigs {
@@ -96,6 +112,8 @@ dependencies {
     implementation(libs.tech.kwik.kwik)
     implementation(libs.tech.kwik.agent15)
     implementation(libs.tech.kwik.qpack)
+    implementation(libs.play.services.location)
+    implementation(libs.kotlinx.coroutines.play.services)
 
     testImplementation(libs.junit)
     debugImplementation(libs.androidx.ui.tooling)

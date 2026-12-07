@@ -7,3 +7,6 @@
 *.keystore
 *.p12
 *.pfx
+
+# Local configuration with secrets (API keys, tokens, etc.) — never commit.
+local.properties

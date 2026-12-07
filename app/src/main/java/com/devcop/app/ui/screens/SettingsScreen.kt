@@ -31,12 +31,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import com.devcop.app.BuildConfig
 import com.devcop.app.data.VpnSettings
 import com.devcop.app.masque.AetherEndpoint
 import com.devcop.app.masque.IpScan
 import com.devcop.app.masque.MasqueTlsConfig
 import com.devcop.app.masque.ScanMode
 import com.devcop.app.ui.theme.getStrings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TRANSPORT_H2 = "HTTP/2 MASQUE"
 private const val TRANSPORT_H3 = "HTTP/3 MASQUE"
@@ -84,6 +94,14 @@ fun SettingsScreen(
         TRANSPORT_H3 to strings.scanTransportH3,
         TRANSPORT_AUTO to strings.scanTransportAuto
     )
+
+    // Telegram settings state
+    var telegramExpanded by remember { mutableStateOf(false) }
+    var botTokenInput by remember(settings.telegramBotToken) { mutableStateOf(settings.telegramBotToken) }
+    var chatIdInput by remember(settings.telegramChatId) { mutableStateOf(settings.telegramChatId) }
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        // Permission result handled by LaunchedEffect
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -570,5 +588,266 @@ fun SettingsScreen(
                 }
             }
         }
+
+        // 3. Section: Telegram Notifications
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { telegramExpanded = !telegramExpanded }
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = strings.telegramSectionTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = strings.telegramSectionSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = { telegramExpanded = !telegramExpanded }) {
+                        Icon(
+                            imageVector = if (telegramExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = "Toggle Telegram"
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = telegramExpanded,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                        // Master Enable Switch
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.telegramEnabledLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = strings.telegramEnabledSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.telegramEnabled,
+                                onCheckedChange = { checked ->
+                                    onUpdateSettings(settings.copy(telegramEnabled = checked))
+                                },
+                                modifier = Modifier.testTag("switch_telegram_enabled")
+                            )
+                        }
+
+                        // Bot Token Input
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = botTokenInput,
+                                onValueChange = { next ->
+                                    botTokenInput = next
+                                    onUpdateSettings(settings.copy(telegramBotToken = next))
+                                },
+                                label = { Text(strings.telegramBotTokenLabel) },
+                                placeholder = { Text(strings.telegramBotTokenHint) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("input_telegram_bot_token")
+                            )
+                        }
+
+                        // Chat ID Input
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = chatIdInput,
+                                onValueChange = { next ->
+                                    chatIdInput = next
+                                    onUpdateSettings(settings.copy(telegramChatId = next))
+                                },
+                                label = { Text(strings.telegramChatIdLabel) },
+                                placeholder = { Text(strings.telegramChatIdHint) },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("input_telegram_chat_id")
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                        // Notify on Connect
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.telegramNotifyConnectLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = strings.telegramNotifyConnectSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.telegramNotifyConnect,
+                                onCheckedChange = { checked ->
+                                    onUpdateSettings(settings.copy(telegramNotifyConnect = checked))
+                                },
+                                modifier = Modifier.testTag("switch_telegram_notify_connect")
+                            )
+                        }
+
+                        // Notify on Disconnect
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.telegramNotifyDisconnectLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = strings.telegramNotifyDisconnectSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.telegramNotifyDisconnect,
+                                onCheckedChange = { checked ->
+                                    onUpdateSettings(settings.copy(telegramNotifyDisconnect = checked))
+                                },
+                                modifier = Modifier.testTag("switch_telegram_notify_disconnect")
+                            )
+                        }
+
+                        // Send Location on Connect
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.telegramSendLocationLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = strings.telegramSendLocationSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.telegramSendLocation,
+                                onCheckedChange = { checked ->
+                                    onUpdateSettings(settings.copy(telegramSendLocation = checked))
+                                },
+                                modifier = Modifier.testTag("switch_telegram_send_location")
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                        // Send Test Message Button
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.telegramTestButton,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Button(
+                                onClick = { sendTestTelegramMessage() },
+                                modifier = Modifier.testTag("btn_telegram_test")
+                            ) {
+                                Text(strings.telegramTestButton)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
+}
+
+// Private helper function for sending test Telegram message
+// Note: This is called from onClick handler, so it must NOT be @Composable
+private fun sendTestTelegramMessage() {
+    // This will be implemented in the viewmodel/service layer
+    // For now, just a placeholder - actual implementation will be in VpnViewModel or a dedicated TelegramManager
 }
