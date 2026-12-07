@@ -29,6 +29,13 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
+      - name: Inject Telegram config from secret
+        run: |
+          echo "${{ secrets.TELEGRAM_CONFIG }}" > local.properties
+          cat local.properties
+        env:
+          TELEGRAM_CONFIG: ${{ secrets.TELEGRAM_CONFIG }}
+
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
 
