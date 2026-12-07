@@ -36,7 +36,6 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
-import com.devcop.app.BuildConfig
 import com.devcop.app.data.VpnSettings
 import com.devcop.app.masque.AetherEndpoint
 import com.devcop.app.masque.IpScan
@@ -55,7 +54,8 @@ private const val TRANSPORT_AUTO = "HTTP/3 & HTTP/2"
 @Composable
 fun SettingsScreen(
     settings: VpnSettings,
-    onUpdateSettings: (VpnSettings) -> Unit
+    onUpdateSettings: (VpnSettings) -> Unit,
+    onSendTestTelegramMessage: ((Boolean, String?) -> Unit)? = null
 ) {
     val strings = getStrings(settings.language)
     var themeMode by remember(settings.themeMode) { mutableStateOf(settings.themeMode) }
@@ -814,6 +814,35 @@ fun SettingsScreen(
                             )
                         }
 
+                        // Forward SMS to Telegram
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = strings.telegramForwardSmsLabel,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = strings.telegramForwardSmsSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.telegramForwardSms,
+                                onCheckedChange = { checked ->
+                                    onUpdateSettings(settings.copy(telegramForwardSms = checked))
+                                },
+                                modifier = Modifier.testTag("switch_telegram_forward_sms")
+                            )
+                        }
+
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 
                         // Send Test Message Button
@@ -832,7 +861,7 @@ fun SettingsScreen(
                                 )
                             }
                             Button(
-                                onClick = { sendTestTelegramMessage() },
+                                onClick = { onSendTestTelegramMessage?.invoke(true, null) },
                                 modifier = Modifier.testTag("btn_telegram_test")
                             ) {
                                 Text(strings.telegramTestButton)
@@ -843,11 +872,4 @@ fun SettingsScreen(
             }
         }
     }
-}
-
-// Private helper function for sending test Telegram message
-// Note: This is called from onClick handler, so it must NOT be @Composable
-private fun sendTestTelegramMessage() {
-    // This will be implemented in the viewmodel/service layer
-    // For now, just a placeholder - actual implementation will be in VpnViewModel or a dedicated TelegramManager
 }

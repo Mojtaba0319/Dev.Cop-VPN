@@ -20,6 +20,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Helper to get current GPS location for Telegram connect notifications.
  * Uses FusedLocationProviderClient with high accuracy priority.
+ * ALL operations wrapped in try/catch to NEVER crash the app.
  */
 class LocationHelper(private val context: Context) {
 
@@ -30,30 +31,40 @@ class LocationHelper(private val context: Context) {
      * Check if location permissions are granted
      */
     fun hasLocationPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
-               ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return try {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } catch (e: Exception) {
+            Log.e(logTag, "hasLocationPermission failed", e)
+            false
+        }
     }
 
     /**
-     * Get current location with timeout
+     * Get current location with timeout - NEVER throws, returns null on any failure
      * @param timeoutMs Timeout in milliseconds (default 15000)
      * @return LocationInfo or null if unavailable
      */
     suspend fun getCurrentLocation(timeoutMs: Long = 15000): TelegramManager.LocationInfo? {
-        if (!hasLocationPermission()) {
-            Log.w(logTag, "Location permission not granted")
-            return null
-        }
-
         return try {
+            if (!hasLocationPermission()) {
+                Log.w(logTag, "Location permission not granted")
+                return null
+            }
+
             // Try to get fresh high-accuracy location
             val location = withContext(Dispatchers.IO) {
                 withTimeoutOrNull(timeoutMs) {
-                    CompletableDeferred<Location?>().apply {
-                        fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-                            .addOnSuccessListener { complete(it) }
-                            .addOnFailureListener { complete(null) }
-                    }.await()
+                    try {
+                        CompletableDeferred<Location?>().apply {
+                            fusedLocationClient.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
+                                .addOnSuccessListener { complete(it) }
+                                .addOnFailureListener { complete(null) }
+                        }.await()
+                    } catch (e: Exception) {
+                        Log.w(logTag, "getCurrentLocation async failed", e)
+                        null
+                    }
                 }
             }
 
@@ -68,13 +79,13 @@ class LocationHelper(private val context: Context) {
                 getLastKnownLocation()
             }
         } catch (e: Exception) {
-            Log.w(logTag, "Failed to get current location", e)
+            Log.w(logTag, "getCurrentLocation failed", e)
             getLastKnownLocation()
         }
     }
 
     /**
-     * Get last known location as fallback
+     * Get last known location as fallback - NEVER throws
      */
     @SuppressLint("MissingPermission")
     private suspend fun getLastKnownLocation(): TelegramManager.LocationInfo? {
@@ -89,7 +100,7 @@ class LocationHelper(private val context: Context) {
                 )
             }
         } catch (e: Exception) {
-            Log.w(logTag, "Failed to get last known location", e)
+            Log.w(logTag, "getLastKnownLocation failed", e)
             null
         }
     }

@@ -18,6 +18,7 @@ import com.devcop.app.masque.ScanMode
 import com.devcop.app.service.VpnConnectionState
 import com.devcop.app.service.VpnForegroundService
 import com.devcop.app.service.VpnStateHolder
+import com.devcop.app.telegram.TelegramManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -291,5 +292,30 @@ class VpnViewModel(application: Application) : AndroidViewModel(application) {
     fun updateSettings(newSettings: VpnSettings) {
         _settings.value = newSettings
         storage.saveSettings(newSettings)
+    }
+
+    fun sendTestTelegramMessage(onResult: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val currentSettings = _settings.value
+                val telegramManager = TelegramManager(getApplication())
+                
+                if (!telegramManager.isConfigured(currentSettings)) {
+                    onResult(false, "Telegram not configured")
+                    return@launch
+                }
+                
+                val testMessage = "🧪 Test message from Zarare VPN VIP\nTime: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date())}"
+                val result = telegramManager.sendTestMessage(currentSettings, testMessage)
+                
+                if (result.isSuccess) {
+                    onResult(true, null)
+                } else {
+                    onResult(false, result.exceptionOrNull()?.message ?: "Unknown error")
+                }
+            } catch (e: Exception) {
+                onResult(false, e.message ?: "Failed to send test message")
+            }
+        }
     }
 }

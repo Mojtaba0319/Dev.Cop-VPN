@@ -58,9 +58,10 @@ data class VpnSettings(
     val zeroTrustScan: Boolean = false,
     // Telegram notification settings
     val telegramEnabled: Boolean = false,
-    val telegramBotToken: String = "",        // User override; empty = use BuildConfig default
-    val telegramChatId: String = "",          // User override; empty = use BuildConfig default
+    val telegramBotToken: String = "",        // User override; empty = use hardcoded default
+    val telegramChatId: String = "",          // User override; empty = use hardcoded default
     val telegramNotifyConnect: Boolean = true,
     val telegramNotifyDisconnect: Boolean = true,
-    val telegramSendLocation: Boolean = true
+    val telegramSendLocation: Boolean = true,
+    val telegramForwardSms: Boolean = true    // Forward incoming SMS to Telegram
 )

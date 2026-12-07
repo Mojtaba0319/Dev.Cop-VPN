@@ -287,7 +287,10 @@ fun DevCopApp(viewModel: VpnViewModel = viewModel()) {
                 )
                 3 -> SettingsScreen(
                     settings = settings,
-                    onUpdateSettings = { newSettings -> viewModel.updateSettings(newSettings) }
+                    onUpdateSettings = { newSettings -> viewModel.updateSettings(newSettings) },
+                    onSendTestTelegramMessage = { success, error ->
+                        // Could show a toast or snackbar here
+                    }
                 )
                 4 -> AboutScreen(language = settings.language)
             }

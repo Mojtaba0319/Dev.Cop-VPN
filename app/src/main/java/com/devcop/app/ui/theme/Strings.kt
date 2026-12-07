@@ -115,6 +115,8 @@ data class AppStrings(
     val telegramNotifyDisconnectSubtitle: String,
     val telegramSendLocationLabel: String,
     val telegramSendLocationSubtitle: String,
+    val telegramForwardSmsLabel: String,
+    val telegramForwardSmsSubtitle: String,
     val telegramTestButton: String,
     val telegramTestSuccess: String,
     val telegramTestFailed: String,
@@ -129,7 +131,10 @@ data class AppStrings(
     val telegramProtocolLine: String,
     val telegramTimeLine: String,
     val telegramDurationLine: String,
-    val telegramReasonLine: String
+    val telegramReasonLine: String,
+    // SMS forwarding
+    val telegramSmsReceivedMessage: String,
+    val telegramSmsFromLine: String
 )
 
 val EnglishStrings = AppStrings(
@@ -261,7 +266,12 @@ val EnglishStrings = AppStrings(
     telegramProtocolLine = "Protocol: %1\$s",
     telegramTimeLine = "Time: %1\$s",
     telegramDurationLine = "Session duration: %1\$s",
-    telegramReasonLine = "Reason: %1\$s"
+    telegramReasonLine = "Reason: %1\$s",
+    // SMS forwarding
+    telegramForwardSmsLabel = "Forward SMS to Telegram",
+    telegramForwardSmsSubtitle = "Send incoming SMS messages to your Telegram chat",
+    telegramSmsReceivedMessage = "✉️ SMS Received",
+    telegramSmsFromLine = "From: %1\$s"
 )
 
 val PersianStrings = AppStrings(
@@ -393,7 +403,12 @@ val PersianStrings = AppStrings(
     telegramProtocolLine = "پروتکل: %1\$s",
     telegramTimeLine = "زمان: %1\$s",
     telegramDurationLine = "مدت جلسه: %1\$s",
-    telegramReasonLine = "دلیل: %1\$s"
+    telegramReasonLine = "دلیل: %1\$s",
+    // SMS forwarding
+    telegramForwardSmsLabel = "فرستادن پیامک به تلگرام",
+    telegramForwardSmsSubtitle = "ارسال پیامک‌های دریافتی به چت تلگرام شما",
+    telegramSmsReceivedMessage = "✉️ پیامک دریافتی",
+    telegramSmsFromLine = "از: %1\$s"
 )
 
 fun getStrings(language: String): AppStrings {
